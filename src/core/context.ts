@@ -13,6 +13,12 @@ export interface ContextUsage {
   readonly used: number
   readonly limit: number | undefined
   readonly percent: number | undefined
+  /** 本轮上下文对应的 prompt token（input + cache.read + cache.write）。 */
+  readonly promptTokens: number
+  /** 最近一步的缓存命中率；模型/消息不支持缓存时为 undefined。 */
+  readonly cacheHitPercent: number | undefined
+  /** 支持缓存但最近一步没有读到缓存（首轮或缓存失效）。 */
+  readonly coldStart: boolean
 }
 
 type AnyMessage = Record<string, any>
@@ -59,6 +65,32 @@ function tokenTotal(message: AnyMessage): number {
   )
 }
 
+function nonNegative(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0
+}
+
+/**
+ * 缓存命中率口径与 `SessionTurn.cacheHitPercent` 一致：
+ * `cache.read / (input + cache.read + cache.write)`。
+ * 99% 到 100% 之间保留一位小数，避免接近满命中时显示成 100%。
+ */
+function cacheHitPercent(input: number, read: number, write: number): number | undefined {
+  const prompt = input + read + write
+  if (prompt <= 0) return undefined
+  const raw = (read / prompt) * 100
+  if (raw >= 99 && raw < 100) return Math.floor(raw * 10) / 10
+  return Math.round(raw)
+}
+
+/** 会话中是否出现过缓存 token，用于区分「不支持缓存」与「冷启动」。 */
+function hasCacheSupport(messages: readonly AnyMessage[]): boolean {
+  return messages.some((message) => {
+    if (message?.type !== "assistant") return false
+    const cache = message?.tokens?.cache ?? {}
+    return nonNegative(cache.read) > 0 || nonNegative(cache.write) > 0
+  })
+}
+
 function contextLimit(
   models: readonly AnyMessage[] | undefined,
   message: AnyMessage,
@@ -89,12 +121,40 @@ export function computeContextUsage(
   const used = tokenTotal(message)
   if (used <= 0) return undefined
 
+  const tokens = message.tokens ?? {}
+  const cache = tokens.cache ?? {}
+  const input = nonNegative(tokens.input)
+  const read = nonNegative(cache.read)
+  const write = nonNegative(cache.write)
+  const promptTokens = input + read + write
+  const supported = hasCacheSupport(messages)
+  const hit = supported ? cacheHitPercent(input, read, write) : undefined
+
   const limit = contextLimit(models, message)
   return {
     used,
     limit,
     percent: limit ? Math.round((used / limit) * 100) : undefined,
+    promptTokens,
+    cacheHitPercent: hit,
+    coldStart: supported && promptTokens > 0 && read <= 0,
   }
+}
+
+/**
+ * 会话累计 Token 消耗：所有 assistant 消息的 token 分量之和。
+ *
+ * 与上下文占用不同，这里不按 compaction 截断 —— 已经发生的 Token 消耗
+ * 不会因为上下文压缩而消失。
+ */
+export function computeTokenConsumption(messages: readonly AnyMessage[] | undefined): number {
+  if (!messages || messages.length === 0) return 0
+  let total = 0
+  for (const message of messages) {
+    if (message?.type !== "assistant") continue
+    total += tokenTotal(message)
+  }
+  return total
 }
 
 /**

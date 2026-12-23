@@ -181,8 +181,7 @@ export function computeSessionTiming(
 }
 
 /**
- * 格式化耗时（毫秒）为秒（上下文行专用，区别于 kernel/format.ts 的
- * `formatDuration`：后者用于 TTFT/TPS，窗口更短、带毫秒精度）。
+ * 格式化耗时（毫秒）为易读的秒 / 分钟 / 小时 / 天。
  *
  * - < 10s：`4.2s`（保留一位小数，整数省略 `.0`）
  * - < 60s：`42s`

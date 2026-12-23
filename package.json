@@ -1,7 +1,7 @@
 {
   "name": "@jasonencode/opencode-context",
   "version": "1.1.0",
-  "description": "Context window usage, token analytics & performance dashboard for the OpenCode sidebar",
+  "description": "Context window usage, cache hit rate and session timing for the OpenCode sidebar",
   "type": "module",
   "main": "./dist/server.js",
   "types": "./dist/server.d.ts",

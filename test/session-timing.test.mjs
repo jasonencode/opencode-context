@@ -4,7 +4,7 @@ import { build } from "esbuild"
 
 /** 与 context.test.mjs 相同：用 esbuild 即时打包纯函数源码。 */
 const bundle = await build({
-  entryPoints: ["src/kernel/session-timing.ts"],
+  entryPoints: ["src/core/session-timing.ts"],
   bundle: true,
   format: "esm",
   platform: "node",

@@ -7,7 +7,7 @@ import { build } from "esbuild"
  * 也避免为 TypeScript 测试再引入一套运行时。
  */
 const bundle = await build({
-  entryPoints: ["src/kernel/context.ts"],
+  entryPoints: ["src/core/context.ts"],
   bundle: true,
   format: "esm",
   platform: "node",
@@ -17,7 +17,7 @@ const bundle = await build({
 })
 
 const code = bundle.outputFiles[0].text
-const { computeContextUsage, formatTokensShort } = await import(
+const { computeContextUsage, computeTokenConsumption, formatTokensShort } = await import(
   `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`
 )
 
@@ -36,7 +36,53 @@ test("统计最后一条 assistant 的全部 token 分量", () => {
     user("u1"),
     assistant("a1", { input: 100, output: 50, reasoning: 10, cache: { read: 5, write: 5 } }),
   ]
-  assert.deepEqual(computeContextUsage(messages, models), { used: 170, limit: 200, percent: 85 })
+  assert.deepEqual(computeContextUsage(messages, models), {
+    used: 170,
+    limit: 200,
+    percent: 85,
+    promptTokens: 110,
+    cacheHitPercent: 5,
+    coldStart: false,
+  })
+})
+
+test("缓存命中率使用 cache.read / (input + cache.read + cache.write)", () => {
+  const messages = [
+    assistant("a1", { input: 10, output: 0, reasoning: 0, cache: { read: 90, write: 10 } }),
+  ]
+  const usage = computeContextUsage(messages, models)
+  assert.equal(usage.promptTokens, 110)
+  assert.equal(usage.cacheHitPercent, 82)
+  assert.equal(usage.coldStart, false)
+})
+
+test("缓存写入但未命中时标记为冷启动", () => {
+  const messages = [
+    assistant("a1", { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 100 } }),
+  ]
+  const usage = computeContextUsage(messages, models)
+  assert.equal(usage.cacheHitPercent, 0)
+  assert.equal(usage.coldStart, true)
+})
+
+test("Token 消耗累加全部 assistant 消息，不按 compaction 截断", () => {
+  const messages = [
+    assistant("a1", { input: 10, output: 5, reasoning: 1, cache: { read: 20, write: 2 } }),
+    compaction("c1", "completed"),
+    assistant("a2", { input: 100, output: 50, reasoning: 10, cache: { read: 200, write: 20 } }),
+    user("u1"),
+  ]
+  assert.equal(computeTokenConsumption(messages), 418)
+  assert.equal(computeTokenConsumption([]), 0)
+})
+
+test("没有任何缓存 token 时不给缓存命中率", () => {
+  const messages = [
+    assistant("a1", { input: 10, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }),
+  ]
+  const usage = computeContextUsage(messages, models)
+  assert.equal(usage.cacheHitPercent, undefined)
+  assert.equal(usage.coldStart, false)
 })
 
 test("只统计最后一次 completed compaction 之后的消息", () => {
